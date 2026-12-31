@@ -1,12 +1,12 @@
-name: Intel 渲染测试
+name: xlarge 探测
 
 on:
   workflow_dispatch:
 
 jobs:
   test:
-    name: Intel SwiftShader Turnstile 测试
-    runs-on: macos-15-intel
+    name: xlarge 探测
+    runs-on: macos-15-xlarge
     steps:
       - uses: actions/setup-python@v5
         with:
