@@ -1,41 +1,100 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Camoufox 诊断 v3：记录导航/文档响应，打印页面 HTML 片段，看 Camoufox 在 wispbyte 上到底看到了什么。"""
+"""macOS runner 测试：真实 GPU 的 Chrome 下 Turnstile 是否能通过（CDP 坐标点击复选框）。"""
+import json
 import os
 import time
 
-from camoufox.sync_api import Camoufox
+from seleniumbase import SB
 
 URL = "https://wispbyte.com/client/login"
+
+RECT_JS = r"""
+var host = document.querySelector('.auth-captcha > div');
+if (!host) return JSON.stringify({missing: true});
+var r = host.getBoundingClientRect();
+return JSON.stringify({left: r.left, top: r.top, width: r.width, height: r.height});
+"""
+
+FP_JS = r"""
+var gl = document.createElement('canvas').getContext('webgl');
+var dbg = gl ? gl.getExtension('WEBGL_debug_renderer_info') : null;
+return JSON.stringify({
+  wd: navigator.webdriver,
+  ua: navigator.userAgent,
+  plat: navigator.platform,
+  gl: gl ? (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'ctx') : 'none',
+  glv: gl ? gl.getParameter(gl.VERSION) : 'none',
+  plugins: navigator.plugins ? navigator.plugins.length : -1,
+  langs: navigator.languages
+});
+"""
+
+
+def cdp_token(sb):
+    r = sb.driver.execute_cdp_cmd("Runtime.evaluate", {
+        "expression": "JSON.stringify({t:(document.querySelector('input[name=\"cf-turnstile-response\"]')||{}).value ? document.querySelector('input[name=\"cf-turnstile-response\"]').value.length : 0, e:(document.body.innerText||'').indexOf('human check')>=0})",
+        "returnByValue": True})
+    try:
+        return json.loads(r.get("result", {}).get("value", "{}"))
+    except Exception:
+        return {"t": -1, "e": True}
 
 
 def main():
     raw = os.environ.get("WISPBYTE_1", "")
-    with Camoufox(headless=False, humanize=True, disable_coop=True, geoip=True, i_know_what_im_doing=True) as browser:
-        page = browser.new_page()
-        page.on("framenavigated", lambda f: print("C NAV", f.url[:140], flush=True) if f == page.main_frame else None)
-        page.on("response", lambda r: print("C DOCRESP", r.status, r.url[:120], flush=True) if r.request.resource_type == "document" else None)
-        try:
-            resp = page.goto(URL, wait_until="commit", timeout=60000)
-            print("C goto status:", resp.status if resp else None, flush=True)
-        except Exception as e:
-            print("C goto err:", str(e)[:200], flush=True)
-        for i in range(8):
-            time.sleep(2)
+    email, password = [x.strip() for x in raw.split("-----", 1)]
+    os.makedirs("output/screenshots", exist_ok=True)
+    with SB(uc=True, headless=False) as sb:
+        sb.uc_open_with_reconnect(URL, reconnect_time=8)
+        time.sleep(4)
+        sb.wait_for_element_visible("input#login-email", timeout=20)
+        print("M found form", flush=True)
+        sb.type("input#login-email", email)
+        time.sleep(0.5)
+        sb.type("input#login-password", password)
+        time.sleep(0.5)
+        time.sleep(10)
+        print("M fp:", sb.execute_script(FP_JS), flush=True)
+        info = sb.execute_script(RECT_JS)
+        print("M rect:", info, flush=True)
+        sb.save_screenshot("output/screenshots/M_before.png")
+        rect = json.loads(info)
+        st = cdp_token(sb)
+        print("M before click state:", st, flush=True)
+        if st.get("t", 0) < 20 and "left" in rect:
+            vx = rect["left"] + 19.5
+            vy = rect["top"] + 32.0
+            sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": vx - 60, "y": vy + 20, "button": "none", "buttons": 0})
+            time.sleep(0.2)
+            sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": vx, "y": vy, "button": "none", "buttons": 0})
+            time.sleep(0.2)
+            sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {"type": "mousePressed", "x": vx, "y": vy, "button": "left", "buttons": 1, "clickCount": 1})
+            time.sleep(0.1)
+            sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": vx, "y": vy, "button": "left", "buttons": 0, "clickCount": 1})
+            print("M cdp clicked", vx, vy, flush=True)
+        tok = 0
+        for i in range(16):
+            time.sleep(1.5)
+            st = cdp_token(sb)
+            tok = st.get("t", 0)
+            print("M t=%.1fs token=%s err=%s" % (1.5 * (i + 1), tok, st.get("e")), flush=True)
+            if tok and tok > 20:
+                break
+        sb.save_screenshot("output/screenshots/M_after.png")
+        if tok and tok > 20:
+            print("M TOKEN SOLVED", flush=True)
             try:
-                html = page.content()
-                print("C t=%d url=%s len=%d head=%s" % (2 * (i + 1), page.url, len(html), html[:300].replace("\n", " ")), flush=True)
-            except Exception as e:
-                print("C t=%d err=%s" % (2 * (i + 1), str(e)[:120]), flush=True)
-        try:
-            print("C FINAL HTML:", page.content()[:3000].replace("\n", " "), flush=True)
-        except Exception as e:
-            print("C final err:", str(e)[:120], flush=True)
-        try:
-            page.screenshot(path="output/screenshots/cam_v3.png", timeout=10000)
-            print("C screenshot ok", flush=True)
-        except Exception as e:
-            print("C screenshot err:", str(e)[:120], flush=True)
+                sb.click("button.auth-submit")
+            except Exception:
+                sb.execute_script('document.querySelector("button[type=submit]").click()')
+            for i in range(12):
+                time.sleep(1)
+                if "/login" not in sb.get_current_url():
+                    break
+            print("M url now:", sb.get_current_url(), flush=True)
+            sb.save_screenshot("output/screenshots/M_dashboard.png")
+        print("M done", flush=True)
 
 
 if __name__ == "__main__":
