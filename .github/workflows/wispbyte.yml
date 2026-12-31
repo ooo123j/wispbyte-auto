@@ -33,15 +33,13 @@ jobs:
       - name: 安装系统依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb ffmpeg unzip curl gnupg
-          wget -q -O /tmp/google-chrome-stable_current_amd64.deb \
-            https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-          sudo dpkg -i /tmp/google-chrome-stable_current_amd64.deb || sudo apt-get install -f -y
+          sudo apt-get install -y xvfb ffmpeg unzip curl
 
       - name: 安装 Python 依赖
         run: |
           python -m pip install --upgrade pip
-          pip install seleniumbase pyvirtualdisplay requests
+          pip install "camoufox[geoip]==0.4.11" requests
+          python -m camoufox fetch
 
       - name: Turnstile 诊断脚本
         env:
