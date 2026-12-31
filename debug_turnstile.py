@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""诊断 Wispbyte 登录页 Turnstile：不点击，观察 30 秒内页面状态与页面自身回调。"""
+"""测试：用 pyautogui 按坐标点击 Wispbyte 登录页的 Turnstile 复选框。"""
 import json
 import os
 import tempfile
@@ -10,22 +10,35 @@ from seleniumbase import SB
 
 URL = "https://wispbyte.com/client/login"
 
-PROBE_JS = r"""
-var inp = document.querySelector('input[name="cf-turnstile-response"]');
-var btn = document.querySelector('button.auth-submit');
-var text = (document.body.innerText || '').replace(/\n+/g, ' | ');
-var cand = document.querySelectorAll('.cf-turnstile, [class*="turnstile"], [id*="turnstile"], [class*="captcha"]');
-var candInfo = Array.from(cand).slice(0, 6).map(function(e){ return e.tagName + '.' + (e.className || '') + '#' + (e.id || '') + '<' + (e.innerHTML || '').replace(/\s+/g, ' ').slice(0, 180) + '>'; });
+RECT_JS = r"""
+var host = document.querySelector('.auth-captcha > div');
+if (!host) return JSON.stringify({missing: true});
+var r = host.getBoundingClientRect();
 return JSON.stringify({
-  tlen: inp ? inp.value.length : -1,
-  inpAttrs: inp ? {name: inp.name, id: inp.id, cls: inp.className, parent: inp.parentElement ? inp.parentElement.className : ''} : null,
-  btnDisabled: btn ? btn.disabled : null,
-  btnText: btn ? (btn.textContent || '').trim().slice(0, 30) : null,
-  err: text.indexOf('human check') >= 0,
-  text: text.slice(180, 420),
-  cand: candInfo
+  left: r.left, top: r.top, width: r.width, height: r.height,
+  innerW: window.innerWidth, innerH: window.innerHeight,
+  scrollY: window.pageYOffset || 0, dpr: window.devicePixelRatio || 1
 });
 """
+
+
+def token_len(sb):
+    try:
+        return int(sb.execute_script(
+            'var el=document.querySelector(\'input[name="cf-turnstile-response"]\');'
+            'return el ? el.value.length : -1;'
+        ))
+    except Exception as e:
+        return -999
+
+
+def err_shown(sb):
+    try:
+        return bool(sb.execute_script(
+            "return (document.body.innerText||'').indexOf('human check') >= 0;"
+        ))
+    except Exception:
+        return True
 
 
 def main():
@@ -36,44 +49,84 @@ def main():
     email, password = raw.split("-----", 1)
     email = email.strip()
     password = password.strip()
-    udd = tempfile.mkdtemp(prefix="wisp_dbgc2_")
+    udd = tempfile.mkdtemp(prefix="wisp_dbg3_")
     with SB(uc=True, headless=False, locale="en",
             user_data_dir=udd,
             chromium_arg="--disable-blink-features=AutomationControlled") as sb:
         sb.uc_open_with_reconnect(URL, reconnect_time=10)
         time.sleep(4)
         sb.wait_for_element_visible("input#login-email", timeout=15)
-        print("C2 found login form", flush=True)
+        print("D found login form", flush=True)
         sb.type("input#login-email", email)
         time.sleep(0.5)
         sb.type("input#login-password", password)
         time.sleep(0.5)
+        print("D token after fill:", token_len(sb), flush=True)
+        time.sleep(10)
+        info = sb.execute_script(RECT_JS)
+        print("D rect:", info, flush=True)
+        rect = json.loads(info)
+        if rect.get("missing"):
+            print("D no auth-captcha host", flush=True)
+            return
+        win = sb.driver.get_window_rect()
+        print("D window_rect:", win, flush=True)
         try:
-            src = sb.execute_script("return (window.__wispLoginTurnstileOnload || '').toString();")
-            print("C2 onload func:", str(src)[:1500], flush=True)
-            gs = sb.execute_script("return Object.keys(window).filter(function(k){return /turnstile|wisp/i.test(k);}).slice(0,20);")
-            print("C2 window keys:", gs, flush=True)
+            import pyautogui
+            print("D screen size:", pyautogui.size(), flush=True)
         except Exception as e:
-            print("C2 func dump fail:", repr(e), flush=True)
-        for i in range(6):
-            time.sleep(5)
-            try:
-                info = sb.execute_script(PROBE_JS)
-                print("C2 t=%ds:" % (5 * (i + 1)), str(info)[:1100], flush=True)
-            except Exception as e:
-                print("C2 probe t=%ds fail:" % (5 * (i + 1)), repr(e), flush=True)
+            print("D pyautogui import fail:", repr(e), flush=True)
+            return
+        cx = win["x"] + rect["left"] + 19.5
+        cy = win["y"] + win["height"] - rect["innerH"] + rect["top"] - rect["scrollY"] + 32.0
+        print("D computed click point: (%.1f, %.1f)" % (cx, cy), flush=True)
         try:
             os.makedirs("output/screenshots", exist_ok=True)
-            sb.save_screenshot("output/screenshots/debug_before_click.png")
-            print("C2 saved screenshot output/screenshots/debug_before_click.png", flush=True)
+            sb.save_screenshot("output/screenshots/dbg3_before_click.png")
+            print("D saved before-shot", flush=True)
         except Exception as e:
-            print("C2 screenshot fail:", repr(e), flush=True)
+            print("D shot fail:", repr(e), flush=True)
         try:
-            # Try turnstile API: getResponse / getWidgetId? just print keys of window.turnstile
-            api = sb.execute_script("return {keys: Object.keys(window.turnstile || {}), resp: (function(){try{return window.turnstile.getResponse ? (window.turnstile.getResponse()||'').length : -1;}catch(e){return 'ERR '+e;}})()};")
-            print("C2 turnstile api:", json.dumps(api, ensure_ascii=True)[:600], flush=True)
+            pyautogui.moveTo(cx, cy, 0.25)
+            time.sleep(0.2)
+            pyautogui.click()
+            print("D clicked", flush=True)
         except Exception as e:
-            print("C2 api fail:", repr(e), flush=True)
+            print("D click fail:", repr(e), flush=True)
+            return
+        tok = 0
+        for i in range(12):
+            time.sleep(1.5)
+            tok = token_len(sb)
+            print("D after click t=%.1fs token=%s err=%s url=%s" % (
+                1.5 * (i + 1), tok, err_shown(sb), sb.get_current_url()[:60]), flush=True)
+            if tok and tok > 20:
+                break
+        try:
+            sb.save_screenshot("output/screenshots/dbg3_after_click.png")
+        except Exception:
+            pass
+        if tok and tok > 20:
+            print("D token obtained! submitting login...", flush=True)
+            try:
+                sb.click("button.auth-submit")
+            except Exception as e:
+                print("D submit click fail:", repr(e), flush=True)
+                sb.execute_script('document.querySelector("button[type=submit]").click()')
+            for i in range(10):
+                time.sleep(2)
+                url = sb.get_current_url()
+                print("D after submit t=%ds url=%s" % (2 * (i + 1), url[:80]), flush=True)
+                if "/dashboard" in url or "/client" in url and "/login" not in url:
+                    break
+            try:
+                txt = sb.get_text("body")
+                print("D final body:", txt[:220].replace("\n", " | "), flush=True)
+                sb.save_screenshot("output/screenshots/dbg3_after_submit.png")
+            except Exception as e:
+                print("D final read fail:", repr(e), flush=True)
+        else:
+            print("D token not obtained after click", flush=True)
 
 
 if __name__ == "__main__":
