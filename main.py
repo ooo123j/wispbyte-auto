@@ -574,8 +574,29 @@ def login(sb, email: str, password: str) -> bool:
     sb.type('input#login-password', password)
     time.sleep(0.5)
     if not wait_for_turnstile_success(sb, timeout=90):
-        log("登录 Turnstile 未通过", "ERROR")
-        return False    
+        log("登录 Turnstile 未通过，刷新页面重试一次...", "WARN")
+        try:
+            sb.uc_open_with_reconnect(LOGIN_URL, reconnect_time=8)
+        except Exception:
+            try:
+                sb.refresh()
+            except Exception:
+                pass
+        time.sleep(4)
+        try:
+            sb.wait_for_element_visible('input#login-email', timeout=15)
+        except TimeoutException:
+            pass
+        try:
+            sb.type('input#login-email', email)
+            time.sleep(0.5)
+            sb.type('input#login-password', password)
+            time.sleep(0.5)
+        except Exception as e:
+            log(f"重试填表失败: {e}", "WARN")
+        if not wait_for_turnstile_success(sb, timeout=90):
+            log("登录 Turnstile 未通过", "ERROR")
+            return False
     log("提交登录...")
     try:
         sb.click('button.auth-submit')
@@ -964,6 +985,7 @@ def process_account(idx: int, email: str, password: str, tg_token: str, tg_chat:
     log(f"开始处理账号 {idx} | {mask_email(email)}")
     log(f"{'='*50}")
     user_data_dir = tempfile.mkdtemp(prefix=f"wisp_usr_{idx}_")
+    all_ok = True
     with SB(uc=True, headless=False, locale="en",
             user_data_dir=user_data_dir,
             chromium_arg="--disable-blink-features=AutomationControlled") as sb:
@@ -972,13 +994,13 @@ def process_account(idx: int, email: str, password: str, tg_token: str, tg_chat:
                 screenshot = take_screenshot(sb, idx, "login-fail")
                 send_tg_photo(tg_token, tg_chat, screenshot,
                               f"❌ 登录失败\n账号: {email}\n\nWispbyte Auto Restart")
-                return
+                return False
             servers = get_servers(sb)
             if not servers:
                 screenshot = take_screenshot(sb, idx, "no-server")
                 send_tg_photo(tg_token, tg_chat, screenshot,
                               f"❌ 未找到服务器\n账号: {email}\n\nWispbyte Auto Restart")
-                return
+                return False
             for si, server_id in enumerate(servers, start=1):
                 console_url = CONSOLE_URL_TEMPLATE.format(identifier=server_id)
                 sb.get(console_url)
@@ -990,8 +1012,11 @@ def process_account(idx: int, email: str, password: str, tg_token: str, tg_chat:
                     screenshot = take_screenshot(sb, idx, f"console-error-{si}")
                     send_tg_photo(tg_token, tg_chat, screenshot,
                                   f"⚠️ 控制台连接错误，跳过重启\n\n账号: {email}\n服务器: {server_id}\n\nWispbyte Auto Restart")
+                    all_ok = False
                     continue
                 success = restart_server(sb, server_id)
+                if not success:
+                    all_ok = False
                 suffix = f"done-{si}" if len(servers) > 1 else "done"
                 screenshot = take_screenshot(sb, idx, suffix)
                 status_icon = "✅" if success else "❌"
@@ -1003,11 +1028,13 @@ def process_account(idx: int, email: str, password: str, tg_token: str, tg_chat:
                     f"Wispbyte Auto Restart"
                 )
                 send_tg_photo(tg_token, tg_chat, screenshot, caption)
+            return all_ok
         except Exception as e:
             log(f"账号 {idx} 处理异常: {e}", "ERROR")
             screenshot = take_screenshot(sb, idx, "exception")
             send_tg_photo(tg_token, tg_chat, screenshot,
                           f"❌ 脚本异常\n账号: {email}\n信息: {str(e)[:200]}\n\nWispbyte Auto Restart")
+            return False
 
 
 # ====================== 账号加载 & 入口 ======================
@@ -1081,13 +1108,19 @@ def main():
         selected = [(idx, email, password)
                     for idx, (email, password) in enumerate(all_accounts, start=1)]
         log("未指定账号，运行全部账号")
+    all_ok = True
     for run_order, (idx, email, password) in enumerate(selected):
         if run_order > 0:
             restart_warp()
-        process_account(idx, email, password, tg_token, tg_chat)
+        ok = process_account(idx, email, password, tg_token, tg_chat)
+        if not ok:
+            all_ok = False
         if run_order < len(selected) - 1:
             time.sleep(5)
     log("所有账号处理完毕")
+    if not all_ok:
+        log("存在失败的账号，退出码 1", "ERROR")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
