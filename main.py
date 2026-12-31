@@ -198,26 +198,33 @@ def check_turnstile_solved(sb) -> bool:
         return False
 
 
-def wait_for_turnstile_success(sb, timeout: int = 30) -> bool:
+def wait_for_turnstile_success(sb, timeout: int = 70) -> bool:
     log("等待 Turnstile 验证...")
     start = time.time()
-    last_click = 0
-    last_log = 0
+    # Wispbyte 的 Turnstile 多为 managed 模式：不点击时常常会静默自动通过，
+    # 立刻点击反而会打扰验证。先静默等 10 秒，未通过再尝试点击。
+    silent_deadline = start + 10
+    while time.time() < silent_deadline:
+        if check_turnstile_solved(sb):
+            log("✅ Turnstile 验证成功（静默通过）")
+            return True
+        time.sleep(1)
+    attempt = 0
     while time.time() - start < timeout:
         if check_turnstile_solved(sb):
             log("✅ Turnstile 验证成功")
             return True
-        now = time.time()
-        if now - last_click > 3:
-            try:
-                sb.uc_gui_click_captcha()
-                last_click = now
-                if now - last_log > 10:
-                    log("尝试点击 Turnstile")
-                    last_log = now
-            except Exception:
-                pass
-        time.sleep(1)
+        attempt += 1
+        try:
+            sb.uc_gui_click_captcha()
+        except Exception:
+            pass
+        log(f"尝试点击 Turnstile ({attempt})")
+        for _ in range(4):
+            time.sleep(1)
+            if check_turnstile_solved(sb):
+                log(f"✅ Turnstile 验证成功（点击 {attempt} 次后）")
+                return True
     log("⏰ Turnstile 验证超时", "WARN")
     return False
 
@@ -937,7 +944,7 @@ def process_account(idx: int, email: str, password: str, tg_token: str, tg_chat:
     log(f"开始处理账号 {idx} | {mask_email(email)}")
     log(f"{'='*50}")
     user_data_dir = tempfile.mkdtemp(prefix=f"wisp_usr_{idx}_")
-    with SB(uc=True, test=True, locale="en", headed=False,
+    with SB(uc=True, headless=False, locale="en",
             user_data_dir=user_data_dir,
             chromium_arg="--disable-blink-features=AutomationControlled") as sb:
         try:
