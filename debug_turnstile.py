@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""测试：用 pyautogui 按坐标点击 Wispbyte 登录页的 Turnstile 复选框。"""
+"""测试：CDP Input.dispatchMouseEvent 点击 Turnstile 复选框，并保存全屏截图核对坐标。"""
 import json
 import os
 import tempfile
@@ -28,17 +28,17 @@ def token_len(sb):
             'var el=document.querySelector(\'input[name="cf-turnstile-response"]\');'
             'return el ? el.value.length : -1;'
         ))
-    except Exception as e:
+    except Exception:
         return -999
 
 
-def err_shown(sb):
+def err_text(sb):
     try:
-        return bool(sb.execute_script(
+        return str(sb.execute_script(
             "return (document.body.innerText||'').indexOf('human check') >= 0;"
         ))
-    except Exception:
-        return True
+    except Exception as e:
+        return "ERR:" + repr(e)
 
 
 def main():
@@ -49,84 +49,91 @@ def main():
     email, password = raw.split("-----", 1)
     email = email.strip()
     password = password.strip()
-    udd = tempfile.mkdtemp(prefix="wisp_dbg3_")
+    udd = tempfile.mkdtemp(prefix="wisp_dbg4_")
+    os.makedirs("output/screenshots", exist_ok=True)
     with SB(uc=True, headless=False, locale="en",
             user_data_dir=udd,
             chromium_arg="--disable-blink-features=AutomationControlled") as sb:
         sb.uc_open_with_reconnect(URL, reconnect_time=10)
         time.sleep(4)
         sb.wait_for_element_visible("input#login-email", timeout=15)
-        print("D found login form", flush=True)
+        print("E found login form", flush=True)
         sb.type("input#login-email", email)
         time.sleep(0.5)
         sb.type("input#login-password", password)
         time.sleep(0.5)
-        print("D token after fill:", token_len(sb), flush=True)
+        print("E token after fill:", token_len(sb), flush=True)
         time.sleep(10)
         info = sb.execute_script(RECT_JS)
-        print("D rect:", info, flush=True)
+        print("E rect:", info, flush=True)
         rect = json.loads(info)
-        if rect.get("missing"):
-            print("D no auth-captcha host", flush=True)
-            return
         win = sb.driver.get_window_rect()
-        print("D window_rect:", win, flush=True)
+        print("E window_rect:", win, flush=True)
         try:
             import pyautogui
-            print("D screen size:", pyautogui.size(), flush=True)
+            scr = pyautogui.screenshot()
+            scr.save("output/screenshots/dbg4_screen_before.png")
+            scr_size = pyautogui.size()
+            print("E screen:", scr_size, "shot:", scr.size, flush=True)
+            print("E mouse pos:", pyautogui.position(), flush=True)
         except Exception as e:
-            print("D pyautogui import fail:", repr(e), flush=True)
-            return
-        cx = win["x"] + rect["left"] + 19.5
-        cy = win["y"] + win["height"] - rect["innerH"] + rect["top"] - rect["scrollY"] + 32.0
-        print("D computed click point: (%.1f, %.1f)" % (cx, cy), flush=True)
+            print("E pyautogui shot fail:", repr(e), flush=True)
         try:
-            os.makedirs("output/screenshots", exist_ok=True)
-            sb.save_screenshot("output/screenshots/dbg3_before_click.png")
-            print("D saved before-shot", flush=True)
+            sb.save_screenshot("output/screenshots/dbg4_viewport_before.png")
+            print("E saved viewport shot", flush=True)
         except Exception as e:
-            print("D shot fail:", repr(e), flush=True)
+            print("E viewport shot fail:", repr(e), flush=True)
+        # CDP 可信鼠标点击：视口坐标 = rect 的坐标
+        vx = rect["left"] + 19.5
+        vy = rect["top"] + 32.0
+        print("E CDP click at viewport (%.1f, %.1f)" % (vx, vy), flush=True)
         try:
-            pyautogui.moveTo(cx, cy, 0.25)
+            sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
+                "type": "mouseMoved", "x": vx, "y": vy, "button": "none", "buttons": 0
+            })
             time.sleep(0.2)
-            pyautogui.click()
-            print("D clicked", flush=True)
+            sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
+                "type": "mousePressed", "x": vx, "y": vy, "button": "left", "buttons": 1, "clickCount": 1
+            })
+            time.sleep(0.12)
+            sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
+                "type": "mouseReleased", "x": vx, "y": vy, "button": "left", "buttons": 0, "clickCount": 1
+            })
+            print("E CDP clicked", flush=True)
         except Exception as e:
-            print("D click fail:", repr(e), flush=True)
-            return
+            print("E CDP click fail:", repr(e), flush=True)
         tok = 0
         for i in range(12):
             time.sleep(1.5)
             tok = token_len(sb)
-            print("D after click t=%.1fs token=%s err=%s url=%s" % (
-                1.5 * (i + 1), tok, err_shown(sb), sb.get_current_url()[:60]), flush=True)
+            print("E after click t=%.1fs token=%s err=%s" % (1.5 * (i + 1), tok, err_text(sb)), flush=True)
             if tok and tok > 20:
                 break
         try:
-            sb.save_screenshot("output/screenshots/dbg3_after_click.png")
+            sb.save_screenshot("output/screenshots/dbg4_viewport_after.png")
         except Exception:
             pass
         if tok and tok > 20:
-            print("D token obtained! submitting login...", flush=True)
+            print("E token obtained! submitting...", flush=True)
             try:
                 sb.click("button.auth-submit")
             except Exception as e:
-                print("D submit click fail:", repr(e), flush=True)
+                print("E submit click fail:", repr(e), flush=True)
                 sb.execute_script('document.querySelector("button[type=submit]").click()')
-            for i in range(10):
+            for i in range(12):
                 time.sleep(2)
                 url = sb.get_current_url()
-                print("D after submit t=%ds url=%s" % (2 * (i + 1), url[:80]), flush=True)
-                if "/dashboard" in url or "/client" in url and "/login" not in url:
+                print("E after submit t=%ds url=%s" % (2 * (i + 1), url[:90]), flush=True)
+                if "/login" not in url:
                     break
             try:
                 txt = sb.get_text("body")
-                print("D final body:", txt[:220].replace("\n", " | "), flush=True)
-                sb.save_screenshot("output/screenshots/dbg3_after_submit.png")
+                print("E final body:", txt[:260].replace("\n", " | "), flush=True)
+                sb.save_screenshot("output/screenshots/dbg4_after_submit.png")
             except Exception as e:
-                print("D final read fail:", repr(e), flush=True)
+                print("E final read fail:", repr(e), flush=True)
         else:
-            print("D token not obtained after click", flush=True)
+            print("E token not obtained", flush=True)
 
 
 if __name__ == "__main__":
