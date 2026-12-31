@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""诊断3：列出登录页加载的 JS 分块，抓取含 turnstile 的代码片段，定位登录 API。"""
+"""诊断4：列出前端所有 /client/api/ 接口，并打印 AuthApp 中登录提交相关代码。"""
 import json
 import os
 import time
@@ -25,19 +25,23 @@ def main():
         sb.uc_open_with_reconnect(URL, reconnect_time=8)
         time.sleep(4)
         sb.wait_for_element_visible("input#login-email", timeout=15)
-        names = cdp_eval(sb, "JSON.stringify(performance.getEntriesByType('resource').map(function(e){return e.name;}).filter(function(n){return /\\.js(\\?|$)/.test(n);}))")
-        print("JS_FILES:", names, flush=True)
         js = (
-            "(async function(){var urls=JSON.parse(" + json.dumps(names) + ");var out=[];"
-            "for (var i=0;i<urls.length;i++){try{var r=await fetch(urls[i]);var t=await r.text();"
-            "var low=t.toLowerCase();var idx=low.indexOf('turnstile');"
-            "if(idx>=0){out.push('FILE '+urls[i]+' len='+t.length);var pos=-1,n=0;while((pos=low.indexOf('turnstile',pos+1))>=0&&n<4){out.push('  ...'+t.slice(Math.max(0,pos-160),pos+200).replace(/\\s+/g,' '));n++;}"
-            "var p2=t.indexOf('Logging in');"
-            "if(p2>=0){out.push('  LOGGING: '+t.slice(Math.max(0,p2-900),p2+500).replace(/\\s+/g,' '));}"
-            "var p3=t.indexOf('/client/login');if(p3>=0){out.push('  LOGINURL: '+t.slice(Math.max(0,p3-300),p3+300).replace(/\\s+/g,' '));}"
-            "}}catch(e){out.push('ERR '+urls[i]+' '+e);}}return out.join('\\n');})()"
+            "(async function(){var files=['https://wispbyte.com/client/app/assets/AuthApp-CZRJpqZF.js','https://wispbyte.com/client/app/assets/root-CHzmbE5k.js'];var out=[];"
+            "for (var f of files){var t=await (await fetch(f)).text();var re=/\\/client\\/api\\/[a-zA-Z0-9\\/_-]+/g;var m;var set={};"
+            "while((m=re.exec(t))){set[m[0]]=1;}out.push('ENDPOINTS '+f.split('/').pop()+': '+Object.keys(set).join(' '));"
+            "if(f.indexOf('AuthApp')>=0){var kws=['onSubmit','signIn','password:','verifyPassword','login(','/client/api/'];"
+            "kws.forEach(function(kw){var i=-1,n=0;while((i=t.indexOf(kw,i+1))>=0&&n<2){out.push('--'+kw+'@'+i+': '+t.slice(Math.max(0,i-500),i+700).replace(/\\s+/g,' '));n++;}});}"
+            "}return out.join('\\n');})()"
         )
-        print("SNIPS:", (cdp_eval(sb, js, True) or "")[:14000], flush=True)
+        print("OUT:", (cdp_eval(sb, js, True) or "")[:16000], flush=True)
+        sb.save_screenshot("output/screenshots/pre.png")
+        try:
+            sb.uc_open_with_reconnect("https://debug.challenges.cloudflare.com/", reconnect_time=8)
+            time.sleep(8)
+            print("COMPAT TEXT:", (cdp_eval(sb, "document.body.innerText") or "")[:3000].replace("\n", " | "), flush=True)
+            sb.save_screenshot("output/screenshots/compat.png")
+        except Exception as e:
+            print("COMPAT ERR:", e, flush=True)
 
 
 if __name__ == "__main__":
