@@ -70,20 +70,3 @@ jobs:
           delete_workflow_pattern: ${{ github.workflow }}
           retain_days: 0
           keep_minimum_runs: 2
-
-  redispatch:
-    name: 失败后重新派发
-    needs: restart
-    if: failure()
-    runs-on: ubuntu-latest
-    steps:
-      - name: 重新派发下一次尝试
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sleep 20
-          curl -sS -o /dev/null -w '%{http_code}\n' -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/${{ github.repository }}/actions/workflows/wispbyte.yml/dispatches \
-            -d '{"ref":"main"}'
