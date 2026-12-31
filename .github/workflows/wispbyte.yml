@@ -46,14 +46,18 @@ jobs:
       - name: 网络诊断
         run: |
           echo "Chrome: $(google-chrome --version 2>&1)"
-          echo "== DNS challenges.cloudflare.com =="
-          getent ahosts challenges.cloudflare.com | head -6 || true
-          echo "== curl api.js =="
-          curl -sS --max-time 20 -o /tmp/turnstile_api.js -w "http_code=%{http_code} size=%{size_download} time=%{time_total}\n" https://challenges.cloudflare.com/turnstile/v0/api.js || true
-          head -c 300 /tmp/turnstile_api.js || true
-          echo
-          echo "== curl login page =="
-          curl -sS --max-time 20 -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36" -o /tmp/lp.html -w "http_code=%{http_code} size=%{size_download}\n" https://wispbyte.com/client/login || true
+          echo "== curl turnstile api.js (-L) =="
+          curl -sSL --max-time 20 -D /tmp/th.txt -o /tmp/tj.js -w "http_code=%{http_code} size=%{size_download} url=%{url_effective}\n" https://challenges.cloudflare.com/turnstile/v0/api.js || true
+          head -1 /tmp/th.txt || true
+          echo "== chrome headless dump =="
+          timeout 60 google-chrome --headless=new --no-sandbox --disable-gpu --virtual-time-budget=20000 --user-agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36" --dump-dom https://wispbyte.com/client/login > /tmp/dom.html 2>/tmp/chrome_err.log || true
+          wc -c /tmp/dom.html
+          grep -o "The human check[^<]*" /tmp/dom.html | head -2 || true
+          grep -oE "challenges\.cloudflare\.com[^\"' ]{0,100}" /tmp/dom.html | sort -u | head -8 || true
+          grep -oE "<iframe[^>]{0,300}" /tmp/dom.html | head -5 || true
+          grep -oE "<script[^>]*src=\"[^\"]*\"" /tmp/dom.html | head -12 || true
+          echo "== chrome err tail =="
+          tail -5 /tmp/chrome_err.log || true
 
       - name: 执行重启脚本
         env:
