@@ -43,6 +43,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install seleniumbase pyvirtualdisplay requests
 
+      - name: 网络诊断
+        run: |
+          echo "Chrome: $(google-chrome --version 2>&1)"
+          echo "== DNS challenges.cloudflare.com =="
+          getent ahosts challenges.cloudflare.com | head -6 || true
+          echo "== curl api.js =="
+          curl -sS --max-time 20 -o /tmp/turnstile_api.js -w "http_code=%{http_code} size=%{size_download} time=%{time_total}\n" https://challenges.cloudflare.com/turnstile/v0/api.js || true
+          head -c 300 /tmp/turnstile_api.js || true
+          echo
+          echo "== curl login page =="
+          curl -sS --max-time 20 -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36" -o /tmp/lp.html -w "http_code=%{http_code} size=%{size_download}\n" https://wispbyte.com/client/login || true
+
       - name: 执行重启脚本
         env:
           WISPBYTE_1: ${{ secrets.WISPBYTE_1 }}
