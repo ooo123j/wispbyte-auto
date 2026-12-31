@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""测试：CDP Input.dispatchMouseEvent 点击 Turnstile 复选框，并保存全屏截图核对坐标。"""
+"""诊断 Turnstile 点击后报什么错：在登录页里自建一个同 sitekey 的 Widget 并捕获 error-callback 错误码。"""
 import json
 import os
 import tempfile
@@ -10,130 +10,96 @@ from seleniumbase import SB
 
 URL = "https://wispbyte.com/client/login"
 
-RECT_JS = r"""
-var host = document.querySelector('.auth-captcha > div');
-if (!host) return JSON.stringify({missing: true});
-var r = host.getBoundingClientRect();
+MAKE_JS = r"""
+(function(){
+  window.__tsEvents = [];
+  window.__tsToken = '';
+  var old = document.getElementById('dbg-ts');
+  if (old) old.remove();
+  var d = document.createElement('div');
+  d.id = 'dbg-ts';
+  d.style.cssText = 'position:fixed;left:20px;top:20px;z-index:2147483647;background:#000;';
+  document.body.appendChild(d);
+  try {
+    window.__tsWidget = window.turnstile.render('#dbg-ts', {
+      sitekey: '0x4AAAAAABT6wll55Cy1WYrA',
+      callback: function(t){ window.__tsEvents.push('callback:' + (t||'').length); window.__tsToken = t || ''; },
+      'error-callback': function(code){ window.__tsEvents.push('error:' + code); return true; },
+      'unsupported-callback': function(){ window.__tsEvents.push('unsupported'); },
+      'timeout-callback': function(){ window.__tsEvents.push('timeout'); },
+      'expired-callback': function(){ window.__tsEvents.push('expired'); },
+      'before-interactive-callback': function(){ window.__tsEvents.push('before-interactive'); },
+      'after-interactive-callback': function(){ window.__tsEvents.push('after-interactive'); }
+    });
+    return 'rendered id=' + window.__tsWidget;
+  } catch (e) {
+    return 'render error: ' + e;
+  }
+})()
+"""
+
+CHECK_JS = r"""
+var host = document.querySelector('#dbg-ts > div');
+var r = host ? host.getBoundingClientRect() : null;
 return JSON.stringify({
-  left: r.left, top: r.top, width: r.width, height: r.height,
-  innerW: window.innerWidth, innerH: window.innerHeight,
-  scrollY: window.pageYOffset || 0, dpr: window.devicePixelRatio || 1
+  events: window.__tsEvents || [],
+  tokenLen: (window.__tsToken || '').length,
+  resp: (function(){ try { return (window.turnstile.getResponse(window.__tsWidget) || '').length; } catch(e){ return 'ERR ' + e; } })(),
+  rect: r ? {left: r.left, top: r.top, width: r.width, height: r.height} : null,
+  at: (function(){ var el = document.elementFromPoint(40, 52); return el ? (el.tagName + '#' + el.id + '.' + el.className).slice(0, 80) : null; })()
 });
 """
 
 
-def token_len(sb):
-    try:
-        return int(sb.execute_script(
-            'var el=document.querySelector(\'input[name="cf-turnstile-response"]\');'
-            'return el ? el.value.length : -1;'
-        ))
-    except Exception:
-        return -999
-
-
-def err_text(sb):
-    try:
-        return str(sb.execute_script(
-            "return (document.body.innerText||'').indexOf('human check') >= 0;"
-        ))
-    except Exception as e:
-        return "ERR:" + repr(e)
-
-
 def main():
     raw = os.environ.get("WISPBYTE_1", "")
-    if "-----" not in raw:
-        print("no WISPBYTE_1 env, abort", flush=True)
-        return
-    email, password = raw.split("-----", 1)
-    email = email.strip()
-    password = password.strip()
-    udd = tempfile.mkdtemp(prefix="wisp_dbg4_")
-    os.makedirs("output/screenshots", exist_ok=True)
+    udd = tempfile.mkdtemp(prefix="wisp_dbg5_")
+    email = password = ""
+    if "-----" in raw:
+        email, password = [x.strip() for x in raw.split("-----", 1)]
     with SB(uc=True, headless=False, locale="en",
             user_data_dir=udd,
             chromium_arg="--disable-blink-features=AutomationControlled") as sb:
         sb.uc_open_with_reconnect(URL, reconnect_time=10)
         time.sleep(4)
         sb.wait_for_element_visible("input#login-email", timeout=15)
-        print("E found login form", flush=True)
-        sb.type("input#login-email", email)
-        time.sleep(0.5)
-        sb.type("input#login-password", password)
-        time.sleep(0.5)
-        print("E token after fill:", token_len(sb), flush=True)
-        time.sleep(10)
-        info = sb.execute_script(RECT_JS)
-        print("E rect:", info, flush=True)
-        rect = json.loads(info)
-        win = sb.driver.get_window_rect()
-        print("E window_rect:", win, flush=True)
+        print("F found login form", flush=True)
+        if email:
+            sb.type("input#login-email", email)
+            time.sleep(0.5)
+            sb.type("input#login-password", password)
+            time.sleep(0.5)
+        time.sleep(8)
         try:
-            import pyautogui
-            scr = pyautogui.screenshot()
-            scr.save("output/screenshots/dbg4_screen_before.png")
-            scr_size = pyautogui.size()
-            print("E screen:", scr_size, "shot:", scr.size, flush=True)
-            print("E mouse pos:", pyautogui.position(), flush=True)
+            print("F render:", sb.execute_script("return " + MAKE_JS), flush=True)
         except Exception as e:
-            print("E pyautogui shot fail:", repr(e), flush=True)
-        try:
-            sb.save_screenshot("output/screenshots/dbg4_viewport_before.png")
-            print("E saved viewport shot", flush=True)
-        except Exception as e:
-            print("E viewport shot fail:", repr(e), flush=True)
-        # CDP 可信鼠标点击：视口坐标 = rect 的坐标
-        vx = rect["left"] + 19.5
-        vy = rect["top"] + 32.0
-        print("E CDP click at viewport (%.1f, %.1f)" % (vx, vy), flush=True)
+            print("F make fail:", repr(e), flush=True)
+            return
+        time.sleep(6)
+        print("F before click:", sb.execute_script(CHECK_JS), flush=True)
+        # 我们的 widget 固定在视口 (20,20)，300x70；复选框中心约为 (20+19.5, 20+32)
+        vx, vy = 39.5, 52.0
         try:
             sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
-                "type": "mouseMoved", "x": vx, "y": vy, "button": "none", "buttons": 0
-            })
+                "type": "mouseMoved", "x": vx, "y": vy, "button": "none", "buttons": 0})
             time.sleep(0.2)
             sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
-                "type": "mousePressed", "x": vx, "y": vy, "button": "left", "buttons": 1, "clickCount": 1
-            })
+                "type": "mousePressed", "x": vx, "y": vy, "button": "left", "buttons": 1, "clickCount": 1})
             time.sleep(0.12)
             sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
-                "type": "mouseReleased", "x": vx, "y": vy, "button": "left", "buttons": 0, "clickCount": 1
-            })
-            print("E CDP clicked", flush=True)
+                "type": "mouseReleased", "x": vx, "y": vy, "button": "left", "buttons": 0, "clickCount": 1})
+            print("F CDP clicked at", vx, vy, flush=True)
         except Exception as e:
-            print("E CDP click fail:", repr(e), flush=True)
-        tok = 0
-        for i in range(12):
-            time.sleep(1.5)
-            tok = token_len(sb)
-            print("E after click t=%.1fs token=%s err=%s" % (1.5 * (i + 1), tok, err_text(sb)), flush=True)
-            if tok and tok > 20:
-                break
+            print("F click fail:", repr(e), flush=True)
+        for i in range(10):
+            time.sleep(2)
+            print("F t=%ds:" % (2 * (i + 1)), sb.execute_script(CHECK_JS)[:500], flush=True)
         try:
-            sb.save_screenshot("output/screenshots/dbg4_viewport_after.png")
-        except Exception:
-            pass
-        if tok and tok > 20:
-            print("E token obtained! submitting...", flush=True)
-            try:
-                sb.click("button.auth-submit")
-            except Exception as e:
-                print("E submit click fail:", repr(e), flush=True)
-                sb.execute_script('document.querySelector("button[type=submit]").click()')
-            for i in range(12):
-                time.sleep(2)
-                url = sb.get_current_url()
-                print("E after submit t=%ds url=%s" % (2 * (i + 1), url[:90]), flush=True)
-                if "/login" not in url:
-                    break
-            try:
-                txt = sb.get_text("body")
-                print("E final body:", txt[:260].replace("\n", " | "), flush=True)
-                sb.save_screenshot("output/screenshots/dbg4_after_submit.png")
-            except Exception as e:
-                print("E final read fail:", repr(e), flush=True)
-        else:
-            print("E token not obtained", flush=True)
+            os.makedirs("output/screenshots", exist_ok=True)
+            sb.save_screenshot("output/screenshots/dbg5_after.png")
+            print("F saved shot", flush=True)
+        except Exception as e:
+            print("F shot fail:", repr(e), flush=True)
 
 
 if __name__ == "__main__":
