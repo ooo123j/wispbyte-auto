@@ -44,6 +44,8 @@ jobs:
           pip install seleniumbase pyvirtualdisplay requests
 
       - name: Turnstile 诊断脚本
+        env:
+          WISPBYTE_1: ${{ secrets.WISPBYTE_1 }}
         run: xvfb-run -a python -u debug_turnstile.py
 
       - name: 执行重启脚本
