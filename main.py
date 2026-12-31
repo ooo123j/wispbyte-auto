@@ -581,12 +581,23 @@ def login(sb, email: str, password: str) -> bool:
         sb.click('button.auth-submit')
     except Exception:
         sb.execute_script('document.querySelector("button[type=submit]").click()')
+    time.sleep(5)
+    try:
+        _t = sb.execute_script("return (document.body.innerText||'').slice(0,500)")
+        log("提交5秒后: url=%s text=%s" % (sb.get_current_url(), str(_t).replace("\n", " | ")))
+    except Exception as e:
+        log("诊断文本获取失败: %s" % e, "WARN")
     log("等待跳转到仪表盘...")
     for _ in range(15):
         if "/dashboard" in sb.get_current_url() or "/client/dashboard" in sb.get_current_url():
             break
         time.sleep(1)
     else:
+        try:
+            _t = sb.execute_script("return (document.body.innerText||'').slice(0,500)")
+            log("超时后页面: url=%s text=%s" % (sb.get_current_url(), str(_t).replace("\n", " | ")), "WARN")
+        except Exception:
+            pass
         log("登录后未成功跳转到仪表盘", "ERROR")
         return False
     block_ads_modals(sb)
