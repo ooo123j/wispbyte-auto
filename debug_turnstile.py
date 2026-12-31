@@ -64,6 +64,21 @@ def main():
         print("I rect:", info, flush=True)
         rect = json.loads(info)
         sb.save_screenshot("output/screenshots/I_before.png")
+        del_js = (
+            "var r=[];Object.getOwnPropertyNames(window).forEach(function(k){"
+            "if(/^[a-z]{3}_[a-z]{22}_.*/i.test(k)){try{delete window[k];r.push(k)}catch(e){}}});"
+            "return JSON.stringify(r);"
+        )
+        chk_js = (
+            "return JSON.stringify(Object.getOwnPropertyNames(window).filter(function(k){"
+            "return /^[a-z]{3}_[a-z]{22}_.*/i.test(k);}));"
+        )
+        print("I deleted cdc:", sb.execute_script(del_js), flush=True)
+        print("I after-1 remaining cdc:", sb.execute_script(chk_js), flush=True)
+        print("I deleted again:", sb.execute_script(del_js), flush=True)
+        print("I after-2 remaining cdc (no script call in between):", sb.driver.execute_cdp_cmd("Runtime.evaluate", {
+            "expression": "JSON.stringify(Object.getOwnPropertyNames(window).filter(function(k){return /^[a-z]{3}_[a-z]{22}_.*/i.test(k);}))",
+            "returnByValue": True}).get("result", {}).get("value"), flush=True)
         vx = rect["left"] + 19.5
         vy = rect["top"] + 32.0
         sb.driver.execute_cdp_cmd("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": vx, "y": vy, "button": "none", "buttons": 0})
@@ -75,8 +90,12 @@ def main():
         tok = 0
         for i in range(14):
             time.sleep(1.5)
-            tok = token_len(sb)
-            print("I t=%.1fs token=%s err=%s" % (1.5 * (i + 1), tok, err_shown(sb)), flush=True)
+            val = sb.driver.execute_cdp_cmd("Runtime.evaluate", {
+                "expression": "JSON.stringify({t:(document.querySelector('input[name=\"cf-turnstile-response\"]')||{}).value ? document.querySelector('input[name=\"cf-turnstile-response\"]').value.length : 0, e:(document.body.innerText||'').indexOf('human check')>=0})",
+                "returnByValue": True}).get("result", {}).get("value", "{}")
+            st = json.loads(val or "{}")
+            tok = st.get("t", 0)
+            print("I t=%.1fs token=%s err=%s" % (1.5 * (i + 1), tok, st.get("e")), flush=True)
             if tok and tok > 20:
                 break
         sb.save_screenshot("output/screenshots/I_after.png")
