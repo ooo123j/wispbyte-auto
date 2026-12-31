@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""诊断4：列出前端所有 /client/api/ 接口，并打印 AuthApp 中登录提交相关代码。"""
+"""诊断5：查看登录 API 的请求格式，并测试不带/伪造 Turnstile token 直接调用登录接口的响应。"""
 import json
 import os
 import time
@@ -26,22 +26,20 @@ def main():
         time.sleep(4)
         sb.wait_for_element_visible("input#login-email", timeout=15)
         js = (
-            "(async function(){var files=['https://wispbyte.com/client/app/assets/AuthApp-CZRJpqZF.js','https://wispbyte.com/client/app/assets/root-CHzmbE5k.js'];var out=[];"
-            "for (var f of files){var t=await (await fetch(f)).text();var re=/\\/client\\/api\\/[a-zA-Z0-9\\/_-]+/g;var m;var set={};"
-            "while((m=re.exec(t))){set[m[0]]=1;}out.push('ENDPOINTS '+f.split('/').pop()+': '+Object.keys(set).join(' '));"
-            "if(f.indexOf('AuthApp')>=0){var kws=['onSubmit','signIn','password:','verifyPassword','login(','/client/api/'];"
-            "kws.forEach(function(kw){var i=-1,n=0;while((i=t.indexOf(kw,i+1))>=0&&n<2){out.push('--'+kw+'@'+i+': '+t.slice(Math.max(0,i-500),i+700).replace(/\\s+/g,' '));n++;}});}"
-            "}return out.join('\\n');})()"
+            "(async function(){var out=[];var t=await (await fetch('https://wispbyte.com/client/app/assets/root-CHzmbE5k.js')).text();"
+            "var i=t.indexOf('/client/api/auth/login');out.push('CTX: '+t.slice(Math.max(0,i-500),i+300).replace(/\\s+/g,' '));"
+            "var E=" + json.dumps(email) + ",P=" + json.dumps(password) + ";"
+            "async function tryPost(label,url,opts){try{var r=await fetch(url,opts);var tx=await r.text();out.push(label+' status='+r.status+' body='+tx.slice(0,500));}catch(e){out.push(label+' ERR '+e);}}"
+            "var H={'content-type':'application/json'};"
+            "await tryPost('JSON-empty','/client/api/auth/login',{method:'POST',headers:H,credentials:'include',body:JSON.stringify({email:E,password:P,captcha:''})});"
+            "await tryPost('JSON-fake','/client/api/auth/login',{method:'POST',headers:H,credentials:'include',body:JSON.stringify({email:E,password:P,captcha:'XXXX.DUMMY.TOKEN.XXXX'})});"
+            "await tryPost('FORM-empty','/client/api/auth/login',{method:'POST',credentials:'include',headers:{'content-type':'application/x-www-form-urlencoded'},body:'email='+encodeURIComponent(E)+'&password='+encodeURIComponent(P)+'&captcha='});"
+            "out.push('COOKIES: '+document.cookie);return out.join('\\n');})()"
         )
-        print("OUT:", (cdp_eval(sb, js, True) or "")[:16000], flush=True)
-        sb.save_screenshot("output/screenshots/pre.png")
-        try:
-            sb.uc_open_with_reconnect("https://debug.challenges.cloudflare.com/", reconnect_time=8)
-            time.sleep(8)
-            print("COMPAT TEXT:", (cdp_eval(sb, "document.body.innerText") or "")[:3000].replace("\n", " | "), flush=True)
-            sb.save_screenshot("output/screenshots/compat.png")
-        except Exception as e:
-            print("COMPAT ERR:", e, flush=True)
+        print("OUT:", (cdp_eval(sb, js, True) or "")[:6000], flush=True)
+        time.sleep(2)
+        print("URL NOW:", sb.get_current_url(), flush=True)
+        print("PAGE TEXT:", (cdp_eval(sb, "document.body.innerText") or "")[:300].replace("\n", " | "), flush=True)
 
 
 if __name__ == "__main__":
