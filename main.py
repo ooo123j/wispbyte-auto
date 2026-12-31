@@ -217,8 +217,8 @@ def wait_for_turnstile_success(sb, timeout: int = 70) -> bool:
         attempt += 1
         try:
             sb.uc_gui_click_captcha()
-        except Exception:
-            pass
+        except Exception as e:
+            log(f"uc_gui_click_captcha 异常: {e}", "WARN")
         log(f"尝试点击 Turnstile ({attempt})")
         for _ in range(4):
             time.sleep(1)
@@ -226,6 +226,15 @@ def wait_for_turnstile_success(sb, timeout: int = 70) -> bool:
                 log(f"✅ Turnstile 验证成功（点击 {attempt} 次后）")
                 return True
     log("⏰ Turnstile 验证超时", "WARN")
+    try:
+        info = sb.execute_script('''
+            var inp = document.querySelector('input[name="cf-turnstile-response"]');
+            var iframes = Array.from(document.querySelectorAll('iframe')).map(function(f){return (f.src || '').slice(0, 100);});
+            return JSON.stringify({url: location.href, title: document.title, inputLen: inp ? inp.value.length : -1, iframes: iframes, text: (document.body.innerText || '').slice(0, 300)});
+        ''')
+        log("Turnstile 诊断: " + str(info)[:900], "WARN")
+    except Exception as e:
+        log(f"诊断信息获取失败: {e}", "WARN")
     return False
 
 
@@ -564,7 +573,7 @@ def login(sb, email: str, password: str) -> bool:
     time.sleep(0.5)
     sb.type('input#login-password', password)
     time.sleep(0.5)
-    if not wait_for_turnstile_success(sb, timeout=35):
+    if not wait_for_turnstile_success(sb, timeout=90):
         log("登录 Turnstile 未通过", "ERROR")
         return False    
     log("提交登录...")
