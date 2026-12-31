@@ -10,50 +10,59 @@ from seleniumbase import SB
 
 URL = "https://wispbyte.com/client/login"
 
-MAKE_JS = r"""
-(function(){
-  window.__tsEvents = [];
-  window.__tsToken = '';
+STEP1 = "return JSON.stringify({ts: typeof window.turnstile, keys: window.turnstile ? Object.keys(window.turnstile) : [], focus: document.hasFocus()});"
+
+STEP2 = r"""
+try {
   var old = document.getElementById('dbg-ts');
   if (old) old.remove();
   var d = document.createElement('div');
   d.id = 'dbg-ts';
-  d.style.cssText = 'position:fixed;left:20px;top:20px;z-index:2147483647;background:#000;';
+  d.style.cssText = 'position:fixed;left:20px;top:20px;width:300px;height:70px;z-index:2147483647;background:#000;';
   document.body.appendChild(d);
-  try {
-    window.__tsWidget = window.turnstile.render('#dbg-ts', {
-      sitekey: '0x4AAAAAABT6wll55Cy1WYrA',
-      callback: function(t){ window.__tsEvents.push('callback:' + (t||'').length); window.__tsToken = t || ''; },
-      'error-callback': function(code){ window.__tsEvents.push('error:' + code); return true; },
-      'unsupported-callback': function(){ window.__tsEvents.push('unsupported'); },
-      'timeout-callback': function(){ window.__tsEvents.push('timeout'); },
-      'expired-callback': function(){ window.__tsEvents.push('expired'); },
-      'before-interactive-callback': function(){ window.__tsEvents.push('before-interactive'); },
-      'after-interactive-callback': function(){ window.__tsEvents.push('after-interactive'); }
-    });
-    return 'rendered id=' + window.__tsWidget;
-  } catch (e) {
-    return 'render error: ' + e;
-  }
-})()
+  return 'appended: ' + d.getBoundingClientRect().width + 'x' + d.getBoundingClientRect().height;
+} catch(e) { return 'ERR ' + e; }
+"""
+
+STEP3 = r"""
+try {
+  window.__tsEvents = [];
+  window.__tsToken = '';
+  window.__tsCb = {
+    callback: function(t){ window.__tsEvents.push('callback:' + (t||'').length); window.__tsToken = t || ''; },
+    'error-callback': function(code){ window.__tsEvents.push('error:' + code); return true; },
+    'unsupported-callback': function(){ window.__tsEvents.push('unsupported'); },
+    'timeout-callback': function(){ window.__tsEvents.push('timeout'); },
+    'expired-callback': function(){ window.__tsEvents.push('expired'); },
+    'before-interactive-callback': function(){ window.__tsEvents.push('before-interactive'); },
+    'after-interactive-callback': function(){ window.__tsEvents.push('after-interactive'); }
+  };
+  window.__tsCb.sitekey = '0x4AAAAAABT6wll55Cy1WYrA';
+  var id = window.turnstile.render('#dbg-ts', window.__tsCb);
+  window.__tsWidget = id;
+  return 'id=' + id + ' typeof=' + (typeof id) + ' html=' + document.getElementById('dbg-ts').innerHTML.slice(0, 200);
+} catch(e) { return 'ERR ' + e + ' stack ' + (e && e.stack); }
 """
 
 CHECK_JS = r"""
 var host = document.querySelector('#dbg-ts > div');
 var r = host ? host.getBoundingClientRect() : null;
+var box = document.getElementById('dbg-ts');
+var br = box ? box.getBoundingClientRect() : null;
 return JSON.stringify({
   events: window.__tsEvents || [],
   tokenLen: (window.__tsToken || '').length,
   resp: (function(){ try { return (window.turnstile.getResponse(window.__tsWidget) || '').length; } catch(e){ return 'ERR ' + e; } })(),
   rect: r ? {left: r.left, top: r.top, width: r.width, height: r.height} : null,
-  at: (function(){ var el = document.elementFromPoint(40, 52); return el ? (el.tagName + '#' + el.id + '.' + el.className).slice(0, 80) : null; })()
+  box: br ? {left: br.left, top: br.top, width: br.width, height: br.height} : null,
+  html: box ? box.innerHTML.slice(0, 250) : null
 });
 """
 
 
 def main():
     raw = os.environ.get("WISPBYTE_1", "")
-    udd = tempfile.mkdtemp(prefix="wisp_dbg5_")
+    udd = tempfile.mkdtemp(prefix="wisp_dbg5b_")
     email = password = ""
     if "-----" in raw:
         email, password = [x.strip() for x in raw.split("-----", 1)]
@@ -70,11 +79,9 @@ def main():
             sb.type("input#login-password", password)
             time.sleep(0.5)
         time.sleep(8)
-        try:
-            print("F render:", sb.execute_script("return " + MAKE_JS), flush=True)
-        except Exception as e:
-            print("F make fail:", repr(e), flush=True)
-            return
+        print("F step1:", sb.execute_script(STEP1), flush=True)
+        print("F step2:", sb.execute_script(STEP2), flush=True)
+        print("F step3:", sb.execute_script(STEP3), flush=True)
         time.sleep(6)
         print("F before click:", sb.execute_script(CHECK_JS), flush=True)
         # 我们的 widget 固定在视口 (20,20)，300x70；复选框中心约为 (20+19.5, 20+32)
@@ -93,7 +100,7 @@ def main():
             print("F click fail:", repr(e), flush=True)
         for i in range(10):
             time.sleep(2)
-            print("F t=%ds:" % (2 * (i + 1)), sb.execute_script(CHECK_JS)[:500], flush=True)
+            print("F t=%ds:" % (2 * (i + 1)), sb.execute_script(CHECK_JS)[:600], flush=True)
         try:
             os.makedirs("output/screenshots", exist_ok=True)
             sb.save_screenshot("output/screenshots/dbg5_after.png")
