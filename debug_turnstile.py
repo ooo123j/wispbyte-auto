@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""诊断：检查登录表单结构与直接 fetch 提交（不带 Turnstile token）的响应。"""
+"""诊断：抓取前端 bundle 中与登录/turnstile 相关的代码片段，并观察提交表单时前端发出的请求。"""
 import json
 import os
 import time
@@ -14,7 +14,7 @@ def cdp_eval(sb, expr, await_promise=False):
     r = sb.driver.execute_cdp_cmd("Runtime.evaluate", {
         "expression": expr, "returnByValue": True, "awaitPromise": await_promise})
     if "exceptionDetails" in r:
-        return {"exception": str(r["exceptionDetails"])[:800]}
+        return "EXC:" + str(r["exceptionDetails"])[:600]
     return r.get("result", {}).get("value")
 
 
@@ -25,27 +25,31 @@ def main():
         sb.uc_open_with_reconnect(URL, reconnect_time=8)
         time.sleep(4)
         sb.wait_for_element_visible("input#login-email", timeout=15)
-        print("FOUND FORM", flush=True)
-        print("FORM:", cdp_eval(sb, "JSON.stringify({action: (document.querySelector('form')||{}).action, method:(document.querySelector('form')||{}).method, html:(document.querySelector('form')||{}).outerHTML})")[:3500], flush=True)
-        print("SCRIPTS:", cdp_eval(sb, "JSON.stringify(Array.from(document.scripts).map(function(s){return s.src || ('INLINE:' + (s.textContent||'').slice(0,120).replace(/\\s+/g,' '));}))")[:1500], flush=True)
-        inline = cdp_eval(sb, "Array.from(document.scripts).filter(function(s){return !s.src && /fetch|login|submit|turnstile/i.test(s.textContent||'');}).map(function(s){return s.textContent;}).join('\\n/*----*/\\n')") or ""
-        print("INLINE_LEN:", len(inline), flush=True)
-        print("INLINE:", inline[:6000], flush=True)
-
-        # 尝试不带 token 的直接 fetch 提交
-        js = (
-            "var f=document.querySelector('form');"
-            "var fd=new FormData(f);"
-            "var ts=document.querySelector('input[name=\"cf-turnstile-response\"]');"
-            "if(ts){fd.set(ts.name,'');}"
-            "f.querySelectorAll('input,textarea,select').forEach(function(el){if(el.name && !fd.has(el.name)) fd.set(el.name, el.value);});"
-            "return fetch(f.action||location.href,{method:'POST',body:fd,credentials:'include',redirect:'manual'}).then(function(r){return r.text().then(function(t){return JSON.stringify({status:r.status,type:r.type,url:r.url,loc:r.headers.get('location'),ct:r.headers.get('content-type'),body:t.slice(0,600)});});}).catch(function(e){return 'ERR:'+e;});"
+        src = "https://wispbyte.com/client/app/assets/index-C5LZAT6j.js"
+        js_bundle = (
+            "(async function(){var r=await fetch(" + json.dumps(src) + ");var t=await r.text();"
+            "var out={len:t.length,snips:[]};var kws=['turnstile','/auth','login','fetch(','api/'];"
+            "kws.forEach(function(kw){var i=-1,n=0;while((i=t.indexOf(kw,i+1))>=0 && n<8){out.snips.push(kw+' :: '+t.slice(Math.max(0,i-140), i+180));n++;}});"
+            "return JSON.stringify(out);})()"
         )
-        print("FETCH RESULT:", cdp_eval(sb, js, await_promise=True), flush=True)
-        # 查看当前 cookie 与最终页面
-        print("COOKIES:", cdp_eval(sb, "document.cookie")[:500], flush=True)
-        time.sleep(2)
+        print("BUNDLE:", cdp_eval(sb, js_bundle, True)[:12000], flush=True)
+
+        # hook fetch + XHR 后点击提交（token 为空）
+        hook = (
+            "window.__calls=[];window.__of=window.fetch;window.fetch=function(){var a=arguments;"
+            "window.__calls.push(['REQ',String(a[0]),a[1]&&a[1].method,a[1]&&String(a[1].body).slice(0,300)]);"
+            "var p=window.__of.apply(this,a);p.then(function(r){r.clone().text().then(function(t){window.__calls.push(['RESP',r.status,t.slice(0,400)]);}).catch(function(e){});}).catch(function(e){window.__calls.push(['ERR',String(e)]);});return p;};'ok'"
+        )
+        print("HOOK:", cdp_eval(sb, hook), flush=True)
+        sb.type("input#login-email", email)
+        time.sleep(0.4)
+        sb.type("input#login-password", password)
+        time.sleep(0.4)
+        sb.click("button.auth-submit")
+        time.sleep(6)
+        print("CALLS:", str(cdp_eval(sb, "JSON.stringify(window.__calls)"))[:3000], flush=True)
         print("URL NOW:", sb.get_current_url(), flush=True)
+        print("PAGE TEXT:", (cdp_eval(sb, "document.body.innerText") or "")[:800].replace("\n", " | "), flush=True)
         sb.save_screenshot("output/screenshots/F_after.png")
 
 
