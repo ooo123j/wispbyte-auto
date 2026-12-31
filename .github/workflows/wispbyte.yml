@@ -43,12 +43,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install seleniumbase pyvirtualdisplay requests
 
-      - name: 启用 WARP 网络
-        uses: fscarmen/warp-on-actions@v1.3
-        with:
-          stack: dual
-          mode: client
-
       - name: 执行重启脚本
         env:
           WISPBYTE_1: ${{ secrets.WISPBYTE_1 }}
