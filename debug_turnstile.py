@@ -29,10 +29,27 @@ def main():
     raw = os.environ.get("WISPBYTE_1", "")
     email, password = [x.strip() for x in raw.split("-----", 1)]
     os.makedirs("output/screenshots", exist_ok=True)
-    with Camoufox(headless=False, humanize=True, disable_coop=True, geoip=True) as browser:
+    with Camoufox(headless=False, humanize=True, disable_coop=True, geoip=True, i_know_what_im_doing=True) as browser:
         page = browser.new_page()
-        page.goto(URL, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_selector("#login-email", timeout=30000)
+        status = None
+        try:
+            resp = page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+            status = resp.status if resp else None
+        except Exception as e:
+            print("C goto err:", e, flush=True)
+        print("C goto status:", status, flush=True)
+        time.sleep(5)
+        print("C landing url:", page.url, "| title:", page.title(), flush=True)
+        print("C landing body:", page.evaluate("() => (document.body.innerText||'').slice(0,400)").replace("\n", " | "), flush=True)
+        page.screenshot(path="output/screenshots/cam_landing.png")
+        try:
+            page.wait_for_selector("#login-email", timeout=25000)
+        except Exception as e:
+            print("C no form:", str(e)[:200], flush=True)
+            print("C now url:", page.url, "| title:", page.title(), flush=True)
+            print("C now body:", page.evaluate("() => (document.body.innerText||'').slice(0,500)").replace("\n", " | "), flush=True)
+            page.screenshot(path="output/screenshots/cam_nofom.png")
+            return
         print("C found form", flush=True)
         page.fill("#login-email", email)
         page.fill("#login-password", password)
