@@ -1,0 +1,20 @@
+name: TG 测试
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 验证 Telegram 通知
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: |
+          echo "--- getMe ---"
+          curl -s -m 20 "https://api.telegram.org/bot${TG_BOT_TOKEN}/getMe" | head -c 300; echo
+          echo "--- sendMessage ---"
+          curl -s -m 20 -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT_ID}" \
+            --data-urlencode "text=wispbyte 自动重启通知测试：连接正常 ✅" | head -c 400; echo
